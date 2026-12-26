@@ -21,4 +21,4 @@ npm run cap:open
 1. In Cloudflare Dashboard → **Workers & Pages** → **Create** → **Pages** → **Connect to Git**.
 2. Select `linxtel/transcribe`.
 3. Set **Build command** to empty and **Build output directory** to `public`.
-4. (Optional) Add custom domain `roomscribe.saleeka.org` or `roomscribe.linxtel.com`.
+4. In the Pages project, open **Custom domains** → **Set up a custom domain** → enter `transcribe.linxtel.com` (Cloudflare will automatically create the proxied `CNAME` record for `transcribe` under `linxtel.com` and provision SSL).
