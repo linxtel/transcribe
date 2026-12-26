@@ -1,0 +1,8 @@
+{
+  "appId": "com.linxtel.roomscribe",
+  "appName": "RoomScribe",
+  "webDir": "public",
+  "server": {
+    "androidScheme": "https"
+  }
+}

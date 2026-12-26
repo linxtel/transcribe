@@ -1,0 +1,1070 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f19" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="manifest" href="manifest.json" />
+  <title>RoomScribe — Minimalist Room Transcriber</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0f19;
+      --surface: #111827;
+      --surface-2: #1f2937;
+      --border: #374151;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --red: #ef4444;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --blue: #3b82f6;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+    }
+
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Top-left hamburger button */
+    .menu-btn {
+      position: fixed;
+      top: max(20px, env(safe-area-inset-top));
+      left: max(20px, env(safe-area-inset-left));
+      z-index: 30;
+      width: 46px;
+      height: 46px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: rgba(17, 24, 39, 0.85);
+      color: var(--text);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transition: background 0.2s, border-color 0.2s;
+    }
+    .menu-btn:hover { background: var(--surface-2); border-color: #4b5563; }
+    .menu-btn span {
+      display: block;
+      width: 20px;
+      height: 2px;
+      background: var(--text);
+      border-radius: 2px;
+    }
+
+    /* Centered mic stage */
+    .stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 24px;
+      padding: 20px;
+      text-align: center;
+    }
+
+    .mic-wrapper {
+      position: relative;
+      width: 180px;
+      height: 180px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .pulse-ring {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      border: 3px solid var(--green);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .mic-wrapper.recording .pulse-ring:nth-child(1) {
+      animation: ripple 2s cubic-bezier(0, 0.2, 0.8, 1) infinite;
+    }
+    .mic-wrapper.recording .pulse-ring:nth-child(2) {
+      animation: ripple 2s cubic-bezier(0, 0.2, 0.8, 1) infinite 0.65s;
+    }
+    .mic-wrapper.recording .pulse-ring:nth-child(3) {
+      animation: ripple 2s cubic-bezier(0, 0.2, 0.8, 1) infinite 1.3s;
+    }
+
+    @keyframes ripple {
+      0% { transform: scale(0.95); opacity: 0.8; }
+      100% { transform: scale(1.75); opacity: 0; }
+    }
+
+    .mic-btn {
+      position: relative;
+      z-index: 2;
+      width: 150px;
+      height: 150px;
+      border-radius: 50%;
+      border: 4px solid rgba(255, 255, 255, 0.14);
+      background: var(--red);
+      color: #fff;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      box-shadow: 0 12px 40px rgba(239, 68, 68, 0.4);
+      transition: background 0.3s ease, box-shadow 0.3s ease, transform 0.15s ease;
+    }
+    .mic-btn:active { transform: scale(0.95); }
+
+    .mic-wrapper.recording .mic-btn {
+      background: var(--green);
+      box-shadow: 0 0 40px rgba(16, 185, 129, 0.65);
+      animation: breathe 1.8s ease-in-out infinite;
+    }
+
+    .mic-wrapper.paused .mic-btn {
+      background: var(--amber);
+      box-shadow: 0 0 30px rgba(245, 158, 11, 0.45);
+    }
+
+    @keyframes breathe {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.045); }
+    }
+
+    .eq-bars {
+      display: none;
+      align-items: flex-end;
+      gap: 5px;
+      height: 36px;
+    }
+    .mic-wrapper.recording .eq-bars { display: flex; }
+    .mic-wrapper.recording .mic-icon { display: none; }
+
+    .eq-bars span {
+      width: 6px;
+      border-radius: 4px;
+      background: #fff;
+      animation: eq 0.9s ease-in-out infinite;
+    }
+    .eq-bars span:nth-child(1) { height: 14px; animation-delay: 0.0s; }
+    .eq-bars span:nth-child(2) { height: 32px; animation-delay: 0.15s; }
+    .eq-bars span:nth-child(3) { height: 22px; animation-delay: 0.3s; }
+    .eq-bars span:nth-child(4) { height: 34px; animation-delay: 0.45s; }
+    .eq-bars span:nth-child(5) { height: 16px; animation-delay: 0.6s; }
+
+    @keyframes eq {
+      0%, 100% { transform: scaleY(0.35); opacity: 0.75; }
+      50% { transform: scaleY(1); opacity: 1; }
+    }
+
+    .status-text {
+      font-size: 1rem;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+    .status-text.recording { color: var(--green); }
+    .status-text.paused { color: var(--amber); }
+    .status-text.error { color: #fca5a5; }
+
+    .error-box {
+      display: none;
+      max-width: 480px;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.45);
+      color: #fecaca;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 0.86rem;
+      line-height: 1.4;
+    }
+    .error-box.show { display: block; }
+
+    .live-preview {
+      max-width: 520px;
+      min-height: 22px;
+      font-size: 0.9rem;
+      color: #a7f3d0;
+      font-style: italic;
+    }
+
+    /* Toast notification */
+    .toast {
+      position: fixed;
+      bottom: max(28px, env(safe-area-inset-bottom));
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 0.9rem;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s, transform 0.25s;
+      z-index: 60;
+      white-space: nowrap;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* Slide-out Drawer */
+    .backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.55);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s;
+      z-index: 40;
+    }
+    .backdrop.open { opacity: 1; pointer-events: auto; }
+
+    .drawer {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: min(460px, 94vw);
+      height: 100vh;
+      height: 100dvh;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      transform: translateX(-100%);
+      transition: transform 0.28s ease;
+      z-index: 50;
+      display: block;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
+      padding: 20px 20px 60px 20px;
+    }
+    .drawer.open { transform: translateX(0); }
+
+    .drawer-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 12px;
+      margin-bottom: 16px;
+      position: sticky;
+      top: -20px;
+      background: var(--surface);
+      padding-top: 4px;
+      z-index: 5;
+    }
+    .drawer-header h2 { font-size: 1.15rem; }
+    .close-btn {
+      background: none;
+      border: none;
+      color: var(--muted);
+      font-size: 1.6rem;
+      line-height: 1;
+      cursor: pointer;
+      padding: 4px 8px;
+    }
+    .close-btn:hover { color: var(--text); }
+
+    .card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card h3 {
+      font-size: 0.85rem;
+      color: #e5e7eb;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .badge {
+      font-size: 0.72rem;
+      background: #0f172a;
+      color: #93c5fd;
+      border: 1px solid #374151;
+      border-radius: 999px;
+      padding: 2px 8px;
+      white-space: nowrap;
+    }
+
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+    button.btn {
+      background: #374151;
+      color: var(--text);
+      border: 1px solid #4b5563;
+      border-radius: 8px;
+      padding: 6px 11px;
+      font-size: 0.82rem;
+      cursor: pointer;
+    }
+    button.btn:hover { background: #4b5563; }
+    button.btn-primary { background: var(--blue); border-color: var(--blue); }
+    button.btn-primary:hover { background: #2563eb; }
+    button.btn-danger { background: var(--red); border-color: var(--red); }
+    button.btn-danger:hover { background: #dc2626; }
+
+    .meter-wrap {
+      width: 100%;
+      height: 8px;
+      background: #0f172a;
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .meter-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--green);
+      transition: width 0.08s linear;
+    }
+
+    input[type="text"], select {
+      width: 100%;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.85rem;
+    }
+
+    .interim {
+      font-size: 0.85rem;
+      color: #a7f3d0;
+      min-height: 18px;
+      font-style: italic;
+    }
+
+    .sessions-list, .notes-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 260px;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding-right: 2px;
+    }
+
+    .session-item {
+      background: #0f172a;
+      border: 1px solid #1f2937;
+      border-radius: 8px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .session-item.active { border-color: var(--blue); }
+    .session-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .session-title {
+      font-size: 0.88rem;
+      font-weight: 600;
+      color: #f9fafb;
+      cursor: pointer;
+      word-break: break-word;
+    }
+    .session-meta {
+      font-size: 0.74rem;
+      color: var(--muted);
+    }
+
+    .note-item {
+      background: #0f172a;
+      border: 1px solid #1f2937;
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.85rem;
+      line-height: 1.4;
+    }
+    .note-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.75rem;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .speaker-tag {
+      color: #60a5fa;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .note-text[contenteditable="true"]:focus {
+      outline: 1px solid var(--blue);
+      border-radius: 4px;
+      padding: 2px;
+    }
+    .hint { font-size: 0.78rem; color: var(--muted); line-height: 1.4; }
+    code { background: #0f172a; padding: 1px 5px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+
+  <!-- Top-left hamburger button -->
+  <button class="menu-btn" id="openDrawerBtn" aria-label="Open menu">
+    <span></span><span></span><span></span>
+  </button>
+
+  <!-- Minimalist Centered Mic -->
+  <main class="stage">
+    <div class="mic-wrapper" id="micWrapper">
+      <div class="pulse-ring"></div>
+      <div class="pulse-ring"></div>
+      <div class="pulse-ring"></div>
+
+      <button class="mic-btn" id="micBtn" aria-label="Toggle recording">
+        <svg class="mic-icon" width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+          <line x1="12" x2="12" y1="19" y2="22"/>
+        </svg>
+
+        <div class="eq-bars" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span>
+        </div>
+      </button>
+    </div>
+
+    <div class="status-text" id="statusText">Stopped — Tap to record</div>
+    <div class="error-box" id="errorBox" role="alert"></div>
+    <div class="live-preview" id="livePreview"></div>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Slide-out Drawer -->
+  <div class="backdrop" id="backdrop"></div>
+  <aside class="drawer" id="drawer" aria-label="RoomScribe Menu">
+    <div class="drawer-header">
+      <h2>RoomScribe</h2>
+      <button class="close-btn" id="closeDrawerBtn" aria-label="Close menu">&times;</button>
+    </div>
+
+    <!-- Saved Recordings -->
+    <div class="card">
+      <div class="card-head">
+        <h3>Saved Recordings</h3>
+        <span class="badge" id="sessionCountBadge">0 saved</span>
+      </div>
+      <div class="sessions-list" id="sessionsList"></div>
+      <div class="hint">Every recording automatically saves here with a timestamped name when you stop. Click <strong>Open</strong> to view or <strong>Rename</strong> to edit the title.</div>
+    </div>
+
+    <!-- Active / Selected Transcript Notes -->
+    <div class="card">
+      <div class="card-head">
+        <h3 id="activeSessionHeading">Current Transcript</h3>
+        <span class="badge" id="noteCountBadge">0 lines</span>
+      </div>
+      <div class="row">
+        <select id="sortSelect" aria-label="Sort notes">
+          <option value="oldest">Sort: Oldest First</option>
+          <option value="newest">Sort: Newest First</option>
+          <option value="speaker">Sort: By Speaker</option>
+        </select>
+      </div>
+      <div class="notes-list" id="notesList"></div>
+      <div class="row">
+        <button class="btn btn-primary" id="exportBtn">Export .txt</button>
+        <button class="btn btn-danger" id="clearCurrentBtn">Clear Current</button>
+      </div>
+    </div>
+
+    <!-- Audio Meter, Mic Permission & Hot Words -->
+    <div class="card">
+      <div class="card-head">
+        <h3>Mic &amp; Hot Words</h3>
+        <span class="badge" id="permBadge">Permission: Unknown</span>
+      </div>
+      <div class="meter-wrap"><div class="meter-fill" id="meterFill"></div></div>
+      <div class="row">
+        <button class="btn" id="requestPermBtn">Request Mic Permission</button>
+      </div>
+      <div class="hint" id="diagText">
+        Say <code>pause</code>, <code>resume</code> / <code>start</code>, <code>stop</code>, or <code>restart</code> hands-free.
+      </div>
+      <div class="interim" id="interimText"></div>
+    </div>
+
+    <!-- Google Docs Setup -->
+    <div class="card">
+      <h3>Google Docs Setup (Optional)</h3>
+      <input type="text" id="clientIdInput" placeholder="Paste Google OAuth 2.0 Client ID" />
+      <div class="row">
+        <button class="btn" id="saveClientIdBtn">Save Client ID</button>
+      </div>
+      <div class="hint">
+        All recordings auto-save locally in your browser (<code>localStorage</code>). Add your Google Cloud OAuth 2.0 Client ID here if you connect Docs/Drive API sync.
+      </div>
+    </div>
+  </aside>
+
+  <script>
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+    }
+
+    const STORAGE_KEY = 'roomscribe_sessions_v4';
+
+    const micWrapper = document.getElementById('micWrapper');
+    const micBtn = document.getElementById('micBtn');
+    const statusText = document.getElementById('statusText');
+    const errorBox = document.getElementById('errorBox');
+    const livePreview = document.getElementById('livePreview');
+    const interimText = document.getElementById('interimText');
+    const sessionsList = document.getElementById('sessionsList');
+    const sessionCountBadge = document.getElementById('sessionCountBadge');
+    const activeSessionHeading = document.getElementById('activeSessionHeading');
+    const notesList = document.getElementById('notesList');
+    const noteCountBadge = document.getElementById('noteCountBadge');
+    const meterFill = document.getElementById('meterFill');
+    const permBadge = document.getElementById('permBadge');
+    const diagText = document.getElementById('diagText');
+    const toast = document.getElementById('toast');
+    const sortSelect = document.getElementById('sortSelect');
+    const clientIdInput = document.getElementById('clientIdInput');
+    const drawer = document.getElementById('drawer');
+    const backdrop = document.getElementById('backdrop');
+
+    // State
+    let state = 'stopped'; // 'stopped' | 'recording' | 'paused'
+    let sessions = loadSessions();
+    let currentNotes = [];
+    let currentInterim = '';
+    let viewedSessionId = null;
+    let speakerIndex = 1;
+    let lastFinalTime = Date.now();
+    let recognition = null;
+    let audioStream = null;
+    let audioCtx = null;
+    let rafId = null;
+    let toastTimer = null;
+
+    function showError(msg) {
+      errorBox.textContent = msg;
+      errorBox.classList.add('show');
+      statusText.classList.add('error');
+      diagText.textContent = msg;
+    }
+
+    function clearError() {
+      errorBox.textContent = '';
+      errorBox.classList.remove('show');
+      statusText.classList.remove('error');
+    }
+
+    async function updatePermissionBadge() {
+      if (!navigator.permissions || !navigator.permissions.query) return;
+      try {
+        const res = await navigator.permissions.query({ name: 'microphone' });
+        permBadge.textContent = `Permission: ${res.state}`;
+        res.onchange = () => { permBadge.textContent = `Permission: ${res.state}`; };
+      } catch (_) {}
+    }
+    updatePermissionBadge();
+
+    function loadSessions() {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function saveSessions() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
+      } catch (_) {
+        showToast('Warning: Browser storage is full');
+      }
+    }
+
+    function makeTempName() {
+      const now = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      return `Recording_${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
+    }
+
+    function openDrawer() {
+      sessions = loadSessions();
+      renderSessions();
+      renderNotes();
+      drawer.classList.add('open');
+      backdrop.classList.add('open');
+    }
+
+    function closeDrawer() {
+      drawer.classList.remove('open');
+      backdrop.classList.remove('open');
+    }
+
+    document.getElementById('openDrawerBtn').onclick = openDrawer;
+    document.getElementById('closeDrawerBtn').onclick = closeDrawer;
+    backdrop.onclick = closeDrawer;
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && drawer.classList.contains('open')) closeDrawer();
+    });
+
+    clientIdInput.value = localStorage.getItem('roomscribe_client_id') || '';
+    document.getElementById('saveClientIdBtn').onclick = () => {
+      localStorage.setItem('roomscribe_client_id', clientIdInput.value.trim());
+      showToast('Client ID saved locally');
+    };
+
+    function showToast(msg) {
+      toast.textContent = msg;
+      toast.classList.add('show');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
+    }
+
+    function setUIState(nextState) {
+      state = nextState;
+      micWrapper.classList.remove('recording', 'paused');
+      statusText.classList.remove('recording', 'paused');
+
+      if (state === 'recording') {
+        micWrapper.classList.add('recording');
+        statusText.classList.add('recording');
+        statusText.textContent = 'Recording… Tap to stop & auto-save';
+      } else if (state === 'paused') {
+        micWrapper.classList.add('paused');
+        statusText.classList.add('paused');
+        statusText.textContent = 'Paused — Say "resume" or tap to stop';
+      } else {
+        statusText.textContent = 'Stopped — Tap to record';
+      }
+    }
+
+    function addNoteToCurrent(speaker, text) {
+      if (!text) return;
+      currentNotes.push({
+        id: Date.now() + Math.random(),
+        ts: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+        speaker,
+        text
+      });
+      if (viewedSessionId === null) renderNotes();
+    }
+
+    function autoSaveCurrentRecording() {
+      if (currentInterim.trim()) {
+        addNoteToCurrent(`Speaker ${speakerIndex}`, currentInterim.trim());
+        currentInterim = '';
+      }
+
+      const contentNotes = currentNotes.filter(n => n.speaker !== 'System');
+      if (currentNotes.length === 0 || contentNotes.length === 0) {
+        if (currentNotes.length === 0) showToast('No speech detected to save');
+        return;
+      }
+
+      const newSession = {
+        id: 'sess_' + Date.now(),
+        name: makeTempName(),
+        createdAt: new Date().toLocaleString(),
+        notes: [...currentNotes]
+      };
+
+      sessions.unshift(newSession);
+      saveSessions();
+      viewedSessionId = newSession.id;
+      currentNotes = [];
+      renderSessions();
+      renderNotes();
+      showToast(`Saved: ${newSession.name}`);
+    }
+
+    function getActiveNotes() {
+      if (viewedSessionId !== null) {
+        const found = sessions.find(s => s.id === viewedSessionId);
+        return found ? found.notes : [];
+      }
+      return currentNotes;
+    }
+
+    function renderSessions() {
+      sessionCountBadge.textContent = `${sessions.length} saved`;
+      sessionsList.textContent = '';
+
+      if (!sessions.length) {
+        const empty = document.createElement('div');
+        empty.className = 'hint';
+        empty.textContent = 'No saved recordings yet. Tap the mic, speak, and tap again to auto-save.';
+        sessionsList.appendChild(empty);
+        return;
+      }
+
+      sessions.forEach(sess => {
+        const div = document.createElement('div');
+        div.className = 'session-item' + (viewedSessionId === sess.id ? ' active' : '');
+
+        const top = document.createElement('div');
+        top.className = 'session-top';
+
+        const titleSpan = document.createElement('span');
+        titleSpan.className = 'session-title';
+        titleSpan.title = 'Click to open';
+        titleSpan.textContent = sess.name;
+
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = `${sess.notes.length} lines`;
+
+        top.append(titleSpan, badge);
+
+        const meta = document.createElement('div');
+        meta.className = 'session-meta';
+        meta.textContent = sess.createdAt;
+
+        const row = document.createElement('div');
+        row.className = 'row';
+
+        const openBtn = document.createElement('button');
+        openBtn.className = 'btn btn-primary';
+        openBtn.textContent = 'Open';
+
+        const renameBtn = document.createElement('button');
+        renameBtn.className = 'btn';
+        renameBtn.textContent = 'Rename';
+
+        const delBtn = document.createElement('button');
+        delBtn.className = 'btn btn-danger';
+        delBtn.textContent = 'Delete';
+
+        const openThis = () => {
+          viewedSessionId = sess.id;
+          renderSessions();
+          renderNotes();
+        };
+        titleSpan.onclick = openThis;
+        openBtn.onclick = openThis;
+
+        renameBtn.onclick = () => {
+          const next = prompt('Rename recording:', sess.name);
+          if (next && next.trim()) {
+            sess.name = next.trim();
+            saveSessions();
+            renderSessions();
+            renderNotes();
+            showToast('Recording renamed');
+          }
+        };
+
+        delBtn.onclick = () => {
+          sessions = sessions.filter(s => s.id !== sess.id);
+          saveSessions();
+          if (viewedSessionId === sess.id) viewedSessionId = null;
+          renderSessions();
+          renderNotes();
+          showToast('Recording deleted');
+        };
+
+        row.append(openBtn, renameBtn, delBtn);
+        div.append(top, meta, row);
+        sessionsList.appendChild(div);
+      });
+    }
+
+    function renderNotes() {
+      const targetSess = viewedSessionId ? sessions.find(s => s.id === viewedSessionId) : null;
+      activeSessionHeading.textContent = targetSess ? targetSess.name : 'Current Transcript';
+
+      const notes = getActiveNotes();
+      noteCountBadge.textContent = `${notes.length} lines`;
+
+      const items = [...notes];
+      if (sortSelect.value === 'newest') items.reverse();
+      if (sortSelect.value === 'speaker') items.sort((a, b) => a.speaker.localeCompare(b.speaker));
+
+      notesList.textContent = '';
+      if (!items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'hint';
+        empty.textContent = 'No lines to display. Tap the mic to record or open a saved recording above.';
+        notesList.appendChild(empty);
+        return;
+      }
+
+      items.forEach(item => {
+        const div = document.createElement('div');
+        div.className = 'note-item';
+
+        const meta = document.createElement('div');
+        meta.className = 'note-meta';
+
+        const speakerTag = document.createElement('span');
+        speakerTag.className = 'speaker-tag';
+        speakerTag.title = 'Click to rename speaker';
+        speakerTag.textContent = item.speaker;
+        speakerTag.onclick = () => {
+          const next = prompt('Rename speaker:', item.speaker);
+          if (next && next.trim()) {
+            item.speaker = next.trim();
+            if (targetSess) saveSessions();
+            renderNotes();
+          }
+        };
+
+        const tsSpan = document.createElement('span');
+        tsSpan.textContent = item.ts;
+
+        meta.append(speakerTag, tsSpan);
+
+        const textDiv = document.createElement('div');
+        textDiv.className = 'note-text';
+        textDiv.contentEditable = 'true';
+        textDiv.textContent = item.text;
+        textDiv.onblur = (e) => {
+          item.text = e.target.textContent.trim();
+          if (targetSess) saveSessions();
+        };
+
+        div.append(meta, textDiv);
+        notesList.appendChild(div);
+      });
+    }
+
+    sortSelect.onchange = renderNotes;
+    renderSessions();
+    renderNotes();
+
+    async function acquireMicPermissionAndStartMeter() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('Microphone API unavailable. Open over HTTPS or http://localhost in Chrome or Edge.');
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      audioStream = stream;
+      permBadge.textContent = 'Permission: granted';
+
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const src = audioCtx.createMediaStreamSource(audioStream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+
+      function tick() {
+        analyser.getByteFrequencyData(data);
+        const avg = data.reduce((a, b) => a + b, 0) / data.length;
+        meterFill.style.width = Math.min(100, avg * 2.2) + '%';
+        rafId = requestAnimationFrame(tick);
+      }
+      tick();
+    }
+
+    function stopMeter() {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (audioStream) {
+        audioStream.getTracks().forEach(t => t.stop());
+        audioStream = null;
+      }
+      if (audioCtx) {
+        audioCtx.close().catch(() => {});
+        audioCtx = null;
+      }
+      meterFill.style.width = '0%';
+    }
+
+    document.getElementById('requestPermBtn').onclick = async () => {
+      clearError();
+      try {
+        const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+        s.getTracks().forEach(t => t.stop());
+        permBadge.textContent = 'Permission: granted';
+        showToast('Microphone permission granted!');
+      } catch (err) {
+        showError(`Mic permission error (${err.name}): ${err.message}. Check browser site settings or open over HTTPS.`);
+      }
+    };
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    async function startListening() {
+      clearError();
+
+      if (!SpeechRecognition) {
+        showError('Web Speech API is not supported in this browser. Please open in Google Chrome or Microsoft Edge.');
+        return;
+      }
+
+      // 1. Force explicit microphone permission prompt FIRST before animating green
+      try {
+        await acquireMicPermissionAndStartMeter();
+      } catch (err) {
+        permBadge.textContent = 'Permission: denied/error';
+        showError(`Could not access microphone (${err.name}): ${err.message}. Allow microphone access in browser settings or serve over HTTPS.`);
+        return;
+      }
+
+      viewedSessionId = null;
+      currentNotes = [];
+      currentInterim = '';
+      renderNotes();
+
+      if (!recognition) {
+        recognition = new SpeechRecognition();
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.lang = 'en-US';
+
+        recognition.onerror = (event) => {
+          const map = {
+            'not-allowed': 'Microphone permission denied by browser. Allow mic access in browser settings.',
+            'service-not-allowed': 'Speech recognition service blocked. Try serving over HTTPS or http://localhost.',
+            'audio-capture': 'No microphone detected. Check your input device.',
+            'network': 'Speech recognition network error. Chrome/Edge requires an internet connection for Web Speech API.'
+          };
+          const msg = map[event.error] || `Speech recognition error: ${event.error}`;
+          showError(msg);
+          if (event.error === 'not-allowed' || event.error === 'service-not-allowed' || event.error === 'audio-capture') {
+            stopListening(false);
+          }
+        };
+
+        recognition.onresult = (event) => {
+          let interim = '';
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            const transcript = event.results[i][0].transcript.trim();
+            if (event.results[i].isFinal) {
+              const lower = transcript.toLowerCase();
+              if (/\bstop\b/.test(lower)) {
+                addNoteToCurrent('System', 'Hot word detected: "stop"');
+                stopListening(true);
+                return;
+              } else if (/\bpause\b/.test(lower)) {
+                addNoteToCurrent('System', 'Hot word detected: "pause"');
+                showToast('Paused via hot word');
+                setUIState('paused');
+                continue;
+              } else if (/\b(resume|start)\b/.test(lower) && state === 'paused') {
+                addNoteToCurrent('System', 'Hot word detected: "resume"');
+                showToast('Resumed via hot word');
+                setUIState('recording');
+                continue;
+              } else if (/\brestart\b/.test(lower)) {
+                currentNotes = [];
+                currentInterim = '';
+                renderNotes();
+                showToast('Restarted current recording');
+                addNoteToCurrent('System', 'Session restarted via hot word');
+                continue;
+              }
+
+              if (state === 'recording') {
+                const now = Date.now();
+                if (now - lastFinalTime > 4500) speakerIndex = speakerIndex === 1 ? 2 : 1;
+                lastFinalTime = now;
+                addNoteToCurrent(`Speaker ${speakerIndex}`, transcript);
+              }
+            } else {
+              interim += transcript + ' ';
+            }
+          }
+          currentInterim = interim;
+          interimText.textContent = interim;
+          livePreview.textContent = interim;
+        };
+
+        recognition.onend = () => {
+          if (state === 'recording' || state === 'paused') {
+            try { recognition.start(); } catch (_) {}
+          }
+        };
+      }
+
+      setUIState('recording');
+      try {
+        recognition.start();
+      } catch (err) {
+        showError(`Could not start speech recognition: ${err.message}`);
+        stopListening(false);
+      }
+    }
+
+    function stopListening(shouldSave = true) {
+      setUIState('stopped');
+      interimText.textContent = '';
+      livePreview.textContent = '';
+      stopMeter();
+      if (recognition) {
+        try { recognition.stop(); } catch (_) {}
+      }
+      if (shouldSave) autoSaveCurrentRecording();
+    }
+
+    micBtn.onclick = () => {
+      if (state === 'stopped') startListening();
+      else stopListening(true);
+    };
+
+    document.getElementById('exportBtn').onclick = () => {
+      const targetSess = viewedSessionId ? sessions.find(s => s.id === viewedSessionId) : null;
+      const notes = getActiveNotes();
+      if (!notes.length) {
+        showToast('Nothing to export');
+        return;
+      }
+      const fileName = (targetSess ? targetSess.name : makeTempName()) + '.txt';
+      const content = notes.map(n => `[${n.ts}] ${n.speaker}: ${n.text}`).join('\n');
+      const blob = new Blob([content], { type: 'text/plain' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+
+    document.getElementById('clearCurrentBtn').onclick = () => {
+      if (viewedSessionId !== null) {
+        const targetSess = sessions.find(s => s.id === viewedSessionId);
+        if (targetSess) {
+          targetSess.notes = [];
+          saveSessions();
+        }
+      } else {
+        currentNotes = [];
+      }
+      renderSessions();
+      renderNotes();
+      showToast('Transcript cleared');
+    };
+  </script>
+</body>
+</html>
