@@ -1,0 +1,6 @@
+/*
+  X-Content-Type-Options: nosniff
+  Permissions-Policy: microphone=(self)
+
+/sw.js
+  Cache-Control: no-cache, no-store, must-revalidate
