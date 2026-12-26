@@ -440,6 +440,152 @@
     }
     .hint { font-size: 0.78rem; color: var(--muted); line-height: 1.4; }
     code { background: #0f172a; padding: 1px 5px; border-radius: 4px; }
+
+    /* Bottom-right subtle version chip */
+    .version-chip {
+      position: fixed;
+      bottom: max(16px, env(safe-area-inset-bottom));
+      right: max(18px, env(safe-area-inset-right));
+      z-index: 25;
+      background: rgba(17, 24, 39, 0.75);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 0.75rem;
+      letter-spacing: 0.02em;
+      cursor: pointer;
+      transition: color 0.2s, border-color 0.2s, background 0.2s;
+    }
+    .version-chip:hover {
+      color: var(--text);
+      border-color: #4b5563;
+      background: var(--surface-2);
+    }
+
+    .drawer-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .version-pill {
+      font-size: 0.72rem;
+      background: #0f172a;
+      color: #93c5fd;
+      border: 1px solid #374151;
+      border-radius: 999px;
+      padding: 2px 8px;
+      cursor: pointer;
+    }
+    .version-pill:hover {
+      border-color: var(--blue);
+      color: #bfdbfe;
+    }
+
+    /* About Page Modal */
+    .about-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.7);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.22s ease;
+      z-index: 70;
+    }
+    .about-backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .about-modal {
+      width: min(460px, 94vw);
+      max-height: 88dvh;
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      transform: translateY(10px) scale(0.98);
+      transition: transform 0.22s ease;
+    }
+    .about-backdrop.open .about-modal {
+      transform: translateY(0) scale(1);
+    }
+    .about-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 12px;
+    }
+    .about-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .about-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      flex-shrink: 0;
+    }
+    .about-title-wrap h2 {
+      font-size: 1.15rem;
+      line-height: 1.2;
+    }
+    .about-sub {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .about-desc {
+      font-size: 0.9rem;
+      color: #d1d5db;
+      line-height: 1.55;
+    }
+    .about-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: #0f172a;
+      border: 1px solid #1f2937;
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-size: 0.84rem;
+      color: #d1d5db;
+      line-height: 1.45;
+    }
+    .about-list li::before {
+      content: "• ";
+      color: var(--green);
+      font-weight: 700;
+    }
+    .about-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .about-footer a {
+      color: #93c5fd;
+      text-decoration: none;
+    }
+    .about-footer a:hover {
+      text-decoration: underline;
+    }
   </style>
 </head>
 <body>
@@ -475,13 +621,18 @@
     <div class="last-captured" id="lastCaptured"></div>
   </main>
 
+  <button class="version-chip" id="versionChipBtn" aria-label="About RoomScribe">v<span data-app-version>1.1.0</span> · About</button>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <!-- Slide-out Drawer -->
   <div class="backdrop" id="backdrop"></div>
   <aside class="drawer" id="drawer" aria-label="RoomScribe Menu">
     <div class="drawer-header">
-      <h2>RoomScribe</h2>
+      <div class="drawer-brand">
+        <h2>RoomScribe</h2>
+        <button class="version-pill" id="drawerVersionBtn" title="About RoomScribe">v<span data-app-version>1.1.0</span></button>
+      </div>
       <button class="close-btn" id="closeDrawerBtn" aria-label="Close menu">&times;</button>
     </div>
 
@@ -554,15 +705,66 @@
         All recordings auto-save locally in your browser (<code>localStorage</code>). Add your Google Cloud OAuth 2.0 Client ID here if you connect Docs/Drive API sync.
       </div>
     </div>
+
+    <!-- About RoomScribe -->
+    <div class="card">
+      <div class="card-head">
+        <h3>About</h3>
+        <span class="badge">v<span data-app-version>1.1.0</span></span>
+      </div>
+      <div class="hint">
+        RoomScribe is a minimalist, hands-free English room transcriber with voice hot words, automatic local session saving, inline editing, and plain-text export.
+      </div>
+      <div class="row">
+        <button class="btn" id="openAboutBtn">Open About Page</button>
+      </div>
+    </div>
   </aside>
+
+  <!-- About Page Modal -->
+  <div class="about-backdrop" id="aboutBackdrop">
+    <section class="about-modal" id="aboutModal" role="dialog" aria-modal="true" aria-labelledby="aboutTitle">
+      <div class="about-head">
+        <div class="about-title-wrap">
+          <img class="about-icon" src="icon.svg" alt="RoomScribe icon" />
+          <div>
+            <h2 id="aboutTitle">RoomScribe</h2>
+            <div class="about-sub">Version <span data-app-version>1.1.0</span> · Minimalist Room Transcriber</div>
+          </div>
+        </div>
+        <button class="close-btn" id="closeAboutBtn" aria-label="Close about page">&times;</button>
+      </div>
+
+      <p class="about-desc">
+        RoomScribe is a lightweight, distraction-free room transcriber built for capturing meetings, lectures, and everyday conversations directly in your browser or Android app—no account required.
+      </p>
+
+      <ul class="about-list">
+        <li><strong>Hands-free voice controls:</strong> Say <code>pause</code>, <code>resume</code> / <code>start</code>, <code>stop</code>, or <code>restart</code> while recording.</li>
+        <li><strong>Automatic local saving:</strong> Transcripts save automatically in your browser with timestamped session titles—your notes stay private on your device.</li>
+        <li><strong>Quick editing &amp; export:</strong> Rename sessions or speakers, edit lines inline, sort by time or speaker, and export clean <code>.txt</code> files.</li>
+        <li><strong>Installable PWA &amp; Android ready:</strong> Works in Chrome, Edge, and Safari over HTTPS and installs directly to your home screen.</li>
+      </ul>
+
+      <div class="about-footer">
+        <span>Build v<span data-app-version>1.1.0</span> (roomscribe-v5.1)</span>
+        <a href="https://github.com/linxtel/transcribe" target="_blank" rel="noopener noreferrer">GitHub Repo</a>
+      </div>
+    </section>
+  </div>
 
   <script>
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
       window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
     }
 
+    const APP_VERSION = '1.1.0';
     const STORAGE_KEY = 'roomscribe_sessions_v4';
     const LANG_KEY = 'roomscribe_lang';
+
+    document.querySelectorAll('[data-app-version]').forEach(el => {
+      el.textContent = APP_VERSION;
+    });
 
     const micWrapper = document.getElementById('micWrapper');
     const micBtn = document.getElementById('micBtn');
@@ -586,6 +788,7 @@
     const clientIdInput = document.getElementById('clientIdInput');
     const drawer = document.getElementById('drawer');
     const backdrop = document.getElementById('backdrop');
+    const aboutBackdrop = document.getElementById('aboutBackdrop');
 
     // State
     let state = 'stopped'; // 'stopped' | 'recording' | 'paused' | 'stopping'
@@ -680,11 +883,32 @@
       backdrop.classList.remove('open');
     }
 
+    function openAbout() {
+      closeDrawer();
+      aboutBackdrop.classList.add('open');
+    }
+
+    function closeAbout() {
+      aboutBackdrop.classList.remove('open');
+    }
+
     document.getElementById('openDrawerBtn').onclick = openDrawer;
     document.getElementById('closeDrawerBtn').onclick = closeDrawer;
     backdrop.onclick = closeDrawer;
+
+    document.getElementById('versionChipBtn').onclick = openAbout;
+    document.getElementById('drawerVersionBtn').onclick = openAbout;
+    document.getElementById('openAboutBtn').onclick = openAbout;
+    document.getElementById('closeAboutBtn').onclick = closeAbout;
+    aboutBackdrop.onclick = (e) => {
+      if (e.target === aboutBackdrop) closeAbout();
+    };
+
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && drawer.classList.contains('open')) closeDrawer();
+      if (e.key === 'Escape') {
+        if (aboutBackdrop.classList.contains('open')) closeAbout();
+        else if (drawer.classList.contains('open')) closeDrawer();
+      }
     });
 
     clientIdInput.value = localStorage.getItem('roomscribe_client_id') || '';
