@@ -74,9 +74,11 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 24px;
+      gap: 20px;
       padding: 20px;
       text-align: center;
+      max-width: 600px;
+      width: 100%;
     }
 
     .mic-wrapper {
@@ -199,10 +201,19 @@
 
     .live-preview {
       max-width: 520px;
-      min-height: 22px;
-      font-size: 0.9rem;
+      min-height: 24px;
+      font-size: 0.95rem;
       color: #a7f3d0;
       font-style: italic;
+      line-height: 1.45;
+    }
+
+    .last-captured {
+      max-width: 520px;
+      font-size: 0.82rem;
+      color: var(--muted);
+      line-height: 1.4;
+      min-height: 18px;
     }
 
     /* Toast notification */
@@ -313,6 +324,8 @@
       padding: 2px 8px;
       white-space: nowrap;
     }
+    .badge.ok { color: #6ee7b7; border-color: #065f46; }
+    .badge.warn { color: #fcd34d; border-color: #92400e; }
 
     .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
@@ -459,6 +472,7 @@
     <div class="status-text" id="statusText">Stopped — Tap to record</div>
     <div class="error-box" id="errorBox" role="alert"></div>
     <div class="live-preview" id="livePreview"></div>
+    <div class="last-captured" id="lastCaptured"></div>
   </main>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -507,9 +521,21 @@
         <h3>Mic &amp; Hot Words</h3>
         <span class="badge" id="permBadge">Permission: Unknown</span>
       </div>
+      <div class="row">
+        <span class="badge" id="engineBadge">Speech Engine: Idle</span>
+      </div>
       <div class="meter-wrap"><div class="meter-fill" id="meterFill"></div></div>
       <div class="row">
-        <button class="btn" id="requestPermBtn">Request Mic Permission</button>
+        <select id="langSelect" aria-label="Recognition language">
+          <option value="en-US">Language: English (US)</option>
+          <option value="en-GB">Language: English (UK)</option>
+          <option value="en-CA">Language: English (Canada)</option>
+          <option value="en-AU">Language: English (Australia)</option>
+          <option value="en-IN">Language: English (India)</option>
+        </select>
+      </div>
+      <div class="row">
+        <button class="btn" id="requestPermBtn">Test Mic (5s)</button>
       </div>
       <div class="hint" id="diagText">
         Say <code>pause</code>, <code>resume</code> / <code>start</code>, <code>stop</code>, or <code>restart</code> hands-free.
@@ -536,12 +562,14 @@
     }
 
     const STORAGE_KEY = 'roomscribe_sessions_v4';
+    const LANG_KEY = 'roomscribe_lang';
 
     const micWrapper = document.getElementById('micWrapper');
     const micBtn = document.getElementById('micBtn');
     const statusText = document.getElementById('statusText');
     const errorBox = document.getElementById('errorBox');
     const livePreview = document.getElementById('livePreview');
+    const lastCaptured = document.getElementById('lastCaptured');
     const interimText = document.getElementById('interimText');
     const sessionsList = document.getElementById('sessionsList');
     const sessionCountBadge = document.getElementById('sessionCountBadge');
@@ -550,26 +578,41 @@
     const noteCountBadge = document.getElementById('noteCountBadge');
     const meterFill = document.getElementById('meterFill');
     const permBadge = document.getElementById('permBadge');
+    const engineBadge = document.getElementById('engineBadge');
     const diagText = document.getElementById('diagText');
     const toast = document.getElementById('toast');
     const sortSelect = document.getElementById('sortSelect');
+    const langSelect = document.getElementById('langSelect');
     const clientIdInput = document.getElementById('clientIdInput');
     const drawer = document.getElementById('drawer');
     const backdrop = document.getElementById('backdrop');
 
     // State
-    let state = 'stopped'; // 'stopped' | 'recording' | 'paused'
+    let state = 'stopped'; // 'stopped' | 'recording' | 'paused' | 'stopping'
     let sessions = loadSessions();
     let currentNotes = [];
     let currentInterim = '';
     let viewedSessionId = null;
     let speakerIndex = 1;
     let lastFinalTime = Date.now();
+    let lastFinalText = '';
     let recognition = null;
-    let audioStream = null;
-    let audioCtx = null;
-    let rafId = null;
+    let restartTimer = null;
+    let stopFallbackTimer = null;
+    let micTestStream = null;
+    let micTestCtx = null;
+    let micTestRaf = null;
+    let micTestTimeout = null;
     let toastTimer = null;
+    let shouldSaveOnEnd = false;
+
+    const DEFAULT_HINT = 'Say pause, resume / start, stop, or restart hands-free.';
+
+    function setEngineBadge(text, variant = '') {
+      engineBadge.textContent = `Speech Engine: ${text}`;
+      engineBadge.classList.remove('ok', 'warn');
+      if (variant) engineBadge.classList.add(variant);
+    }
 
     function showError(msg) {
       errorBox.textContent = msg;
@@ -582,6 +625,7 @@
       errorBox.textContent = '';
       errorBox.classList.remove('show');
       statusText.classList.remove('error');
+      diagText.textContent = DEFAULT_HINT;
     }
 
     async function updatePermissionBadge() {
@@ -593,6 +637,12 @@
       } catch (_) {}
     }
     updatePermissionBadge();
+
+    langSelect.value = localStorage.getItem(LANG_KEY) || 'en-US';
+    langSelect.onchange = () => {
+      localStorage.setItem(LANG_KEY, langSelect.value);
+      showToast(`Language set to ${langSelect.value}`);
+    };
 
     function loadSessions() {
       try {
@@ -650,7 +700,7 @@
       toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
     }
 
-    function setUIState(nextState) {
+    function setUIState(nextState, customStatus) {
       state = nextState;
       micWrapper.classList.remove('recording', 'paused');
       statusText.classList.remove('recording', 'paused');
@@ -658,14 +708,27 @@
       if (state === 'recording') {
         micWrapper.classList.add('recording');
         statusText.classList.add('recording');
-        statusText.textContent = 'Recording… Tap to stop & auto-save';
+        statusText.textContent = customStatus || 'Listening… Speak now (tap to stop & save)';
       } else if (state === 'paused') {
         micWrapper.classList.add('paused');
         statusText.classList.add('paused');
-        statusText.textContent = 'Paused — Say "resume" or tap to stop';
+        statusText.textContent = customStatus || 'Paused — Say "resume" or tap to stop';
+      } else if (state === 'stopping') {
+        statusText.textContent = 'Finalizing transcript…';
       } else {
-        statusText.textContent = 'Stopped — Tap to record';
+        statusText.textContent = customStatus || 'Stopped — Tap to record';
       }
+    }
+
+    function updateLastCapturedSummary() {
+      const spoken = currentNotes.filter(n => n.speaker !== 'System');
+      if (!spoken.length) {
+        lastCaptured.textContent = '';
+        return;
+      }
+      const latest = spoken[spoken.length - 1];
+      const snippet = latest.text.length > 90 ? latest.text.slice(0, 90) + '…' : latest.text;
+      lastCaptured.textContent = `${spoken.length} line${spoken.length === 1 ? '' : 's'} captured · Last: "${snippet}"`;
     }
 
     function addNoteToCurrent(speaker, text) {
@@ -676,6 +739,7 @@
         speaker,
         text
       });
+      updateLastCapturedSummary();
       if (viewedSessionId === null) renderNotes();
     }
 
@@ -687,7 +751,8 @@
 
       const contentNotes = currentNotes.filter(n => n.speaker !== 'System');
       if (currentNotes.length === 0 || contentNotes.length === 0) {
-        if (currentNotes.length === 0) showToast('No speech detected to save');
+        lastCaptured.textContent = '';
+        showToast('No speech detected to save');
         return;
       }
 
@@ -702,6 +767,7 @@
       saveSessions();
       viewedSessionId = newSession.id;
       currentNotes = [];
+      lastCaptured.textContent = '';
       renderSessions();
       renderNotes();
       showToast(`Saved: ${newSession.name}`);
@@ -861,176 +927,344 @@
     renderSessions();
     renderNotes();
 
-    async function acquireMicPermissionAndStartMeter() {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error('Microphone API unavailable. Open over HTTPS or http://localhost in Chrome or Edge.');
+    // Mic test runs ONLY on demand and releases the microphone immediately afterwards.
+    // Holding getUserMedia() open simultaneously with SpeechRecognition blocks speech audio
+    // on Android, iOS, Safari, and many Bluetooth/exclusive-mode microphones.
+    function stopMicTest() {
+      if (micTestTimeout) {
+        clearTimeout(micTestTimeout);
+        micTestTimeout = null;
       }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      audioStream = stream;
-      permBadge.textContent = 'Permission: granted';
-
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const src = audioCtx.createMediaStreamSource(audioStream);
-      const analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 256;
-      src.connect(analyser);
-      const data = new Uint8Array(analyser.frequencyBinCount);
-
-      function tick() {
-        analyser.getByteFrequencyData(data);
-        const avg = data.reduce((a, b) => a + b, 0) / data.length;
-        meterFill.style.width = Math.min(100, avg * 2.2) + '%';
-        rafId = requestAnimationFrame(tick);
+      if (micTestRaf) {
+        cancelAnimationFrame(micTestRaf);
+        micTestRaf = null;
       }
-      tick();
-    }
-
-    function stopMeter() {
-      if (rafId) {
-        cancelAnimationFrame(rafId);
-        rafId = null;
+      if (micTestStream) {
+        micTestStream.getTracks().forEach(t => t.stop());
+        micTestStream = null;
       }
-      if (audioStream) {
-        audioStream.getTracks().forEach(t => t.stop());
-        audioStream = null;
-      }
-      if (audioCtx) {
-        audioCtx.close().catch(() => {});
-        audioCtx = null;
+      if (micTestCtx) {
+        micTestCtx.close().catch(() => {});
+        micTestCtx = null;
       }
       meterFill.style.width = '0%';
     }
 
     document.getElementById('requestPermBtn').onclick = async () => {
+      if (state === 'recording' || state === 'paused') {
+        showToast('Stop recording first to run the 5s mic test');
+        return;
+      }
       clearError();
+      stopMicTest();
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showError('Microphone API unavailable. Open over HTTPS in Chrome, Edge, or Safari.');
+        return;
+      }
       try {
-        const s = await navigator.mediaDevices.getUserMedia({ audio: true });
-        s.getTracks().forEach(t => t.stop());
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        micTestStream = stream;
+        const trackLabel = stream.getAudioTracks()[0]?.label || 'Default microphone';
         permBadge.textContent = 'Permission: granted';
-        showToast('Microphone permission granted!');
+        diagText.textContent = `Testing mic (${trackLabel}) for 5s… Speak to see the green meter move.`;
+
+        micTestCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const src = micTestCtx.createMediaStreamSource(stream);
+        const analyser = micTestCtx.createAnalyser();
+        analyser.fftSize = 256;
+        src.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+
+        let peak = 0;
+        function tick() {
+          if (!micTestStream) return;
+          analyser.getByteFrequencyData(data);
+          const avg = data.reduce((a, b) => a + b, 0) / data.length;
+          if (avg > peak) peak = avg;
+          meterFill.style.width = Math.min(100, avg * 2.5) + '%';
+          micTestRaf = requestAnimationFrame(tick);
+        }
+        tick();
+
+        micTestTimeout = setTimeout(() => {
+          stopMicTest();
+          if (peak < 2) {
+            diagText.textContent = `Mic test finished (${trackLabel}): very low/no input detected. Check OS mic selection or mute switch.`;
+            showToast('No mic audio detected — check input device');
+          } else {
+            diagText.textContent = `Mic test passed (${trackLabel}). Tap the red mic button to start transcribing.`;
+            showToast('Microphone audio verified!');
+          }
+        }, 5000);
       } catch (err) {
-        showError(`Mic permission error (${err.name}): ${err.message}. Check browser site settings or open over HTTPS.`);
+        permBadge.textContent = 'Permission: denied/error';
+        showError(`Mic permission error (${err.name}): ${err.message}. Check browser site settings.`);
       }
     };
 
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
-    async function startListening() {
+    function detectHotWord(text) {
+      const cleaned = text.trim().toLowerCase().replace(/[.!?,]+$/g, '');
+      const match = cleaned.match(/^(?:please\s+)?(stop|pause|resume|start|restart)(?:\s+(?:recording|transcribing|now))?$/);
+      return match ? match[1] : null;
+    }
+
+    function createAndStartRecognition() {
+      // Detach any old recognition instance before creating a fresh one
+      if (recognition) {
+        const old = recognition;
+        recognition = null;
+        old.onstart = old.onaudiostart = old.onsoundstart = old.onspeechstart = old.onspeechend = old.onresult = old.onerror = old.onend = null;
+        try { old.abort(); } catch (_) {}
+      }
+
+      const rec = new SpeechRecognition();
+      recognition = rec;
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+      rec.lang = langSelect.value || 'en-US';
+
+      rec.onstart = () => {
+        if (rec !== recognition) return;
+        setEngineBadge('Listening', 'ok');
+        permBadge.textContent = 'Permission: granted';
+        if (state === 'recording') {
+          statusText.textContent = 'Listening… Speak now (tap to stop & save)';
+        }
+      };
+
+      rec.onaudiostart = () => {
+        if (rec !== recognition) return;
+        setEngineBadge('Audio Active', 'ok');
+        meterFill.style.width = '18%';
+      };
+
+      rec.onsoundstart = () => {
+        if (rec !== recognition) return;
+        setEngineBadge('Sound Detected', 'ok');
+        meterFill.style.width = '45%';
+      };
+
+      rec.onspeechstart = () => {
+        if (rec !== recognition) return;
+        setEngineBadge('Hearing Speech', 'ok');
+        meterFill.style.width = '85%';
+        if (state === 'recording') {
+          statusText.textContent = 'Hearing speech… Tap to stop & auto-save';
+        }
+      };
+
+      rec.onspeechend = () => {
+        if (rec !== recognition) return;
+        meterFill.style.width = '18%';
+        if (state === 'recording') {
+          setEngineBadge('Listening', 'ok');
+        }
+      };
+
+      rec.onerror = (event) => {
+        if (rec !== recognition) return;
+
+        // Benign silence timeout or intentional abort — don't show a fatal error
+        if (event.error === 'no-speech') {
+          setEngineBadge('Waiting for speech…', 'warn');
+          if (state === 'recording') {
+            statusText.textContent = 'Listening… (no speech heard yet)';
+          }
+          return;
+        }
+        if (event.error === 'aborted') {
+          return;
+        }
+
+        const map = {
+          'not-allowed': 'Microphone permission denied by browser. Allow mic access in browser site settings.',
+          'service-not-allowed': 'Speech recognition service is blocked by this browser/OS. Try Google Chrome or Microsoft Edge.',
+          'audio-capture': 'No microphone input detected. Check your OS/browser default microphone and mute switch.',
+          'network': 'Speech recognition network error. Chrome/Edge requires internet access to Google/Microsoft speech servers (Brave blocks this by default).'
+        };
+        const msg = map[event.error] || `Speech recognition error: ${event.error}`;
+        setEngineBadge(`Error (${event.error})`, 'warn');
+        showError(msg);
+
+        if (['not-allowed', 'service-not-allowed', 'audio-capture', 'network'].includes(event.error)) {
+          finalizeStop(false);
+        }
+      };
+
+      rec.onresult = (event) => {
+        if (rec !== recognition) return;
+        clearError();
+        setEngineBadge('Transcribing', 'ok');
+        meterFill.style.width = '75%';
+
+        let interim = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const result = event.results[i];
+          const transcript = result[0]?.transcript?.trim() || '';
+          if (!transcript) continue;
+
+          if (result.isFinal) {
+            const hotWord = detectHotWord(transcript);
+            if (hotWord === 'stop') {
+              addNoteToCurrent('System', 'Hot word detected: "stop"');
+              stopListening(true);
+              return;
+            } else if (hotWord === 'pause') {
+              addNoteToCurrent('System', 'Hot word detected: "pause"');
+              showToast('Paused via hot word');
+              setUIState('paused');
+              continue;
+            } else if ((hotWord === 'resume' || hotWord === 'start') && state === 'paused') {
+              addNoteToCurrent('System', 'Hot word detected: "resume"');
+              showToast('Resumed via hot word');
+              setUIState('recording');
+              continue;
+            } else if (hotWord === 'restart') {
+              currentNotes = [];
+              currentInterim = '';
+              lastCaptured.textContent = '';
+              renderNotes();
+              showToast('Restarted current recording');
+              addNoteToCurrent('System', 'Session restarted via hot word');
+              continue;
+            }
+
+            if (state === 'recording' || state === 'stopping') {
+              const now = Date.now();
+              // Deduplicate repeated finals fired by Android Chrome Web Speech API
+              if (transcript === lastFinalText && now - lastFinalTime < 1500) {
+                continue;
+              }
+              if (now - lastFinalTime > 4500) speakerIndex = speakerIndex === 1 ? 2 : 1;
+              lastFinalTime = now;
+              lastFinalText = transcript;
+              addNoteToCurrent(`Speaker ${speakerIndex}`, transcript);
+            }
+          } else {
+            interim += transcript + ' ';
+          }
+        }
+
+        currentInterim = interim.trim();
+        interimText.textContent = currentInterim;
+        livePreview.textContent = currentInterim;
+      };
+
+      rec.onend = () => {
+        if (rec !== recognition) return;
+        meterFill.style.width = '0%';
+
+        if (state === 'stopping') {
+          finalizeStop(shouldSaveOnEnd);
+          return;
+        }
+
+        if (state === 'recording' || state === 'paused') {
+          setEngineBadge('Reconnecting…', 'warn');
+          clearTimeout(restartTimer);
+          restartTimer = setTimeout(() => {
+            if (state === 'recording' || state === 'paused') {
+              try {
+                createAndStartRecognition();
+              } catch (err) {
+                showError(`Could not restart speech recognition: ${err.message}`);
+                finalizeStop(false);
+              }
+            }
+          }, 250);
+        } else {
+          setEngineBadge('Idle');
+        }
+      };
+
+      rec.start();
+    }
+
+    function startListening() {
       clearError();
+      stopMicTest();
 
       if (!SpeechRecognition) {
-        showError('Web Speech API is not supported in this browser. Please open in Google Chrome or Microsoft Edge.');
+        showError('Web Speech API is not supported in this browser. Please open in Google Chrome, Microsoft Edge, or Safari.');
         return;
       }
 
-      // 1. Force explicit microphone permission prompt FIRST before animating green
-      try {
-        await acquireMicPermissionAndStartMeter();
-      } catch (err) {
-        permBadge.textContent = 'Permission: denied/error';
-        showError(`Could not access microphone (${err.name}): ${err.message}. Allow microphone access in browser settings or serve over HTTPS.`);
-        return;
-      }
+      clearTimeout(restartTimer);
+      clearTimeout(stopFallbackTimer);
 
       viewedSessionId = null;
       currentNotes = [];
       currentInterim = '';
+      lastFinalText = '';
+      lastFinalTime = Date.now();
+      speakerIndex = 1;
+      livePreview.textContent = '';
+      interimText.textContent = '';
+      lastCaptured.textContent = '';
       renderNotes();
 
-      if (!recognition) {
-        recognition = new SpeechRecognition();
-        recognition.continuous = true;
-        recognition.interimResults = true;
-        recognition.lang = 'en-US';
+      setUIState('recording', 'Starting speech recognition…');
+      setEngineBadge('Starting…', 'warn');
 
-        recognition.onerror = (event) => {
-          const map = {
-            'not-allowed': 'Microphone permission denied by browser. Allow mic access in browser settings.',
-            'service-not-allowed': 'Speech recognition service blocked. Try serving over HTTPS or http://localhost.',
-            'audio-capture': 'No microphone detected. Check your input device.',
-            'network': 'Speech recognition network error. Chrome/Edge requires an internet connection for Web Speech API.'
-          };
-          const msg = map[event.error] || `Speech recognition error: ${event.error}`;
-          showError(msg);
-          if (event.error === 'not-allowed' || event.error === 'service-not-allowed' || event.error === 'audio-capture') {
-            stopListening(false);
-          }
-        };
-
-        recognition.onresult = (event) => {
-          let interim = '';
-          for (let i = event.resultIndex; i < event.results.length; i++) {
-            const transcript = event.results[i][0].transcript.trim();
-            if (event.results[i].isFinal) {
-              const lower = transcript.toLowerCase();
-              if (/\bstop\b/.test(lower)) {
-                addNoteToCurrent('System', 'Hot word detected: "stop"');
-                stopListening(true);
-                return;
-              } else if (/\bpause\b/.test(lower)) {
-                addNoteToCurrent('System', 'Hot word detected: "pause"');
-                showToast('Paused via hot word');
-                setUIState('paused');
-                continue;
-              } else if (/\b(resume|start)\b/.test(lower) && state === 'paused') {
-                addNoteToCurrent('System', 'Hot word detected: "resume"');
-                showToast('Resumed via hot word');
-                setUIState('recording');
-                continue;
-              } else if (/\brestart\b/.test(lower)) {
-                currentNotes = [];
-                currentInterim = '';
-                renderNotes();
-                showToast('Restarted current recording');
-                addNoteToCurrent('System', 'Session restarted via hot word');
-                continue;
-              }
-
-              if (state === 'recording') {
-                const now = Date.now();
-                if (now - lastFinalTime > 4500) speakerIndex = speakerIndex === 1 ? 2 : 1;
-                lastFinalTime = now;
-                addNoteToCurrent(`Speaker ${speakerIndex}`, transcript);
-              }
-            } else {
-              interim += transcript + ' ';
-            }
-          }
-          currentInterim = interim;
-          interimText.textContent = interim;
-          livePreview.textContent = interim;
-        };
-
-        recognition.onend = () => {
-          if (state === 'recording' || state === 'paused') {
-            try { recognition.start(); } catch (_) {}
-          }
-        };
-      }
-
-      setUIState('recording');
+      // Start SpeechRecognition synchronously inside the tap gesture with NO competing getUserMedia stream
       try {
-        recognition.start();
+        createAndStartRecognition();
       } catch (err) {
         showError(`Could not start speech recognition: ${err.message}`);
-        stopListening(false);
+        finalizeStop(false);
       }
     }
 
-    function stopListening(shouldSave = true) {
+    function finalizeStop(shouldSave) {
+      clearTimeout(restartTimer);
+      clearTimeout(stopFallbackTimer);
+      shouldSaveOnEnd = false;
+
+      if (recognition) {
+        const old = recognition;
+        recognition = null;
+        old.onstart = old.onaudiostart = old.onsoundstart = old.onspeechstart = old.onspeechend = old.onresult = old.onerror = old.onend = null;
+        try { old.abort(); } catch (_) {}
+      }
+
       setUIState('stopped');
+      setEngineBadge('Idle');
+      meterFill.style.width = '0%';
       interimText.textContent = '';
       livePreview.textContent = '';
-      stopMeter();
-      if (recognition) {
-        try { recognition.stop(); } catch (_) {}
-      }
       if (shouldSave) autoSaveCurrentRecording();
+    }
+
+    function stopListening(shouldSave = true) {
+      clearTimeout(restartTimer);
+      if (state === 'stopped' || state === 'stopping') return;
+
+      shouldSaveOnEnd = shouldSave;
+      setUIState('stopping');
+      setEngineBadge('Finalizing…', 'warn');
+
+      if (recognition) {
+        try {
+          recognition.stop();
+        } catch (_) {
+          finalizeStop(shouldSave);
+          return;
+        }
+        // Fallback in case onend doesn't fire promptly
+        stopFallbackTimer = setTimeout(() => {
+          if (state === 'stopping') finalizeStop(shouldSave);
+        }, 700);
+      } else {
+        finalizeStop(shouldSave);
+      }
     }
 
     micBtn.onclick = () => {
       if (state === 'stopped') startListening();
-      else stopListening(true);
+      else if (state === 'recording' || state === 'paused') stopListening(true);
     };
 
     document.getElementById('exportBtn').onclick = () => {
@@ -1060,6 +1294,7 @@
         }
       } else {
         currentNotes = [];
+        lastCaptured.textContent = '';
       }
       renderSessions();
       renderNotes();
