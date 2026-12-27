@@ -586,6 +586,107 @@
     .about-footer a:hover {
       text-decoration: underline;
     }
+
+    /* Bottom-left Keep-Awake & Standby pill */
+    .awake-chip {
+      position: fixed;
+      bottom: max(16px, env(safe-area-inset-bottom));
+      left: max(18px, env(safe-area-inset-left));
+      z-index: 25;
+      background: rgba(17, 24, 39, 0.75);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 0.75rem;
+      letter-spacing: 0.02em;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: color 0.2s, border-color 0.2s, background 0.2s;
+    }
+    .awake-chip:hover {
+      color: var(--text);
+      border-color: #4b5563;
+      background: var(--surface-2);
+    }
+    .awake-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #4b5563;
+      flex-shrink: 0;
+    }
+    .awake-chip.active {
+      color: #a7f3d0;
+      border-color: rgba(16, 185, 129, 0.45);
+    }
+    .awake-chip.active .awake-dot {
+      background: var(--green);
+      box-shadow: 0 0 8px rgba(16, 185, 129, 0.8);
+    }
+
+    /* Visual flash when brought to front via wake keyword */
+    .stage.flash-front .mic-btn {
+      box-shadow: 0 0 65px rgba(59, 130, 246, 0.9), 0 0 30px rgba(16, 185, 129, 0.9);
+      transform: scale(1.06);
+    }
+
+    /* Low-power OLED Standby / Dim Mode overlay */
+    .standby-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 65;
+      background: #000000;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 28px;
+      text-align: center;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.28s ease;
+      cursor: pointer;
+      user-select: none;
+    }
+    .standby-overlay.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .standby-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: rgba(16, 185, 129, 0.55);
+      animation: standbyPulse 2.4s ease-in-out infinite;
+    }
+    .standby-overlay.paused .standby-dot {
+      background: rgba(245, 158, 11, 0.55);
+    }
+    @keyframes standbyPulse {
+      0%, 100% { opacity: 0.25; transform: scale(0.9); }
+      50% { opacity: 0.85; transform: scale(1.15); }
+    }
+    .standby-title {
+      font-size: 0.95rem;
+      color: rgba(243, 244, 246, 0.38);
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+    .standby-hint {
+      font-size: 0.82rem;
+      color: rgba(156, 163, 175, 0.34);
+      max-width: 340px;
+      line-height: 1.5;
+    }
+    .standby-count {
+      font-size: 0.78rem;
+      color: rgba(167, 243, 208, 0.32);
+      min-height: 18px;
+    }
   </style>
 </head>
 <body>
@@ -621,9 +722,22 @@
     <div class="last-captured" id="lastCaptured"></div>
   </main>
 
-  <button class="version-chip" id="versionChipBtn" aria-label="About RoomScribe">v<span data-app-version>1.1.0</span> · About</button>
+  <button class="awake-chip" id="awakeChipBtn" aria-label="Screen awake status and standby mode" title="Tap to enter low-power dim standby mode while recording">
+    <span class="awake-dot" aria-hidden="true"></span>
+    <span id="awakeChipLabel">Awake: Ready</span>
+  </button>
+
+  <button class="version-chip" id="versionChipBtn" aria-label="About RoomScribe">v<span data-app-version>1.2.0</span> · About</button>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Low-power OLED Standby / Dim Mode Overlay -->
+  <div class="standby-overlay" id="standbyOverlay" role="button" tabindex="0" aria-label="Standby mode active. Tap or say wake keyword to return.">
+    <div class="standby-dot" aria-hidden="true"></div>
+    <div class="standby-title" id="standbyTitle">Standby · Listening</div>
+    <div class="standby-count" id="standbyCount"></div>
+    <div class="standby-hint" id="standbyHint">Say "roomscribe" or "wake up" to bring back to front, or tap anywhere.</div>
+  </div>
 
   <!-- Slide-out Drawer -->
   <div class="backdrop" id="backdrop"></div>
@@ -631,7 +745,7 @@
     <div class="drawer-header">
       <div class="drawer-brand">
         <h2>RoomScribe</h2>
-        <button class="version-pill" id="drawerVersionBtn" title="About RoomScribe">v<span data-app-version>1.1.0</span></button>
+        <button class="version-pill" id="drawerVersionBtn" title="About RoomScribe">v<span data-app-version>1.2.0</span></button>
       </div>
       <button class="close-btn" id="closeDrawerBtn" aria-label="Close menu">&times;</button>
     </div>
@@ -666,6 +780,29 @@
       </div>
     </div>
 
+    <!-- Screen Awake & Standby Mode -->
+    <div class="card">
+      <div class="card-head">
+        <h3>Screen Awake &amp; Standby</h3>
+        <span class="badge" id="wakeLockBadge">Wake Lock: Idle</span>
+      </div>
+      <div class="row">
+        <select id="wakeLockSelect" aria-label="Keep screen awake mode">
+          <option value="recording">Keep Awake: While Recording / Paused</option>
+          <option value="always">Keep Awake: Always While Open</option>
+          <option value="off">Keep Awake: Off (Allow Sleep)</option>
+        </select>
+      </div>
+      <input type="text" id="wakeWordInput" placeholder="Wake / bring-to-front keyword (default: roomscribe)" aria-label="Wake keyword" />
+      <div class="row">
+        <button class="btn" id="saveWakeWordBtn">Save Wake Word</button>
+        <button class="btn btn-primary" id="enterStandbyBtn">Dim / Standby Now</button>
+      </div>
+      <div class="hint">
+        Prevents your phone from sleeping during conversations. Say <code>dim</code> / <code>standby</code> to black out the screen while keeping the mic active, then say your wake word (or <code>wake up</code> / <code>front</code> / <code>show screen</code>) to bring RoomScribe back to the front.
+      </div>
+    </div>
+
     <!-- Audio Meter, Mic Permission & Hot Words -->
     <div class="card">
       <div class="card-head">
@@ -689,7 +826,7 @@
         <button class="btn" id="requestPermBtn">Test Mic (5s)</button>
       </div>
       <div class="hint" id="diagText">
-        Say <code>pause</code>, <code>resume</code> / <code>start</code>, <code>stop</code>, or <code>restart</code> hands-free.
+        Say <code>pause</code>, <code>resume</code> / <code>start</code>, <code>stop</code>, <code>restart</code>, <code>dim</code> / <code>standby</code>, or <code>wake up</code> / <code>front</code> hands-free.
       </div>
       <div class="interim" id="interimText"></div>
     </div>
@@ -710,10 +847,10 @@
     <div class="card">
       <div class="card-head">
         <h3>About</h3>
-        <span class="badge">v<span data-app-version>1.1.0</span></span>
+        <span class="badge">v<span data-app-version>1.2.0</span></span>
       </div>
       <div class="hint">
-        RoomScribe is a minimalist, hands-free English room transcriber with voice hot words, automatic local session saving, inline editing, and plain-text export.
+        RoomScribe is a minimalist, hands-free English room transcriber with keep-awake screen lock, dim standby mode, voice hot words, local session saving, and plain-text export.
       </div>
       <div class="row">
         <button class="btn" id="openAboutBtn">Open About Page</button>
@@ -729,7 +866,7 @@
           <img class="about-icon" src="icon.svg" alt="RoomScribe icon" />
           <div>
             <h2 id="aboutTitle">RoomScribe</h2>
-            <div class="about-sub">Version <span data-app-version>1.1.0</span> · Minimalist Room Transcriber</div>
+            <div class="about-sub">Version <span data-app-version>1.2.0</span> · Minimalist Room Transcriber</div>
           </div>
         </div>
         <button class="close-btn" id="closeAboutBtn" aria-label="Close about page">&times;</button>
@@ -741,13 +878,13 @@
 
       <ul class="about-list">
         <li><strong>Hands-free voice controls:</strong> Say <code>pause</code>, <code>resume</code> / <code>start</code>, <code>stop</code>, or <code>restart</code> while recording.</li>
+        <li><strong>Screen Awake &amp; OLED Standby:</strong> Prevents phone sleep during conversations; say <code>dim</code> / <code>standby</code> to black out the screen and say your wake keyword (e.g. <code>roomscribe</code> or <code>wake up</code>) to bring the app back to the front.</li>
         <li><strong>Automatic local saving:</strong> Transcripts save automatically in your browser with timestamped session titles—your notes stay private on your device.</li>
         <li><strong>Quick editing &amp; export:</strong> Rename sessions or speakers, edit lines inline, sort by time or speaker, and export clean <code>.txt</code> files.</li>
-        <li><strong>Installable PWA &amp; Android ready:</strong> Works in Chrome, Edge, and Safari over HTTPS and installs directly to your home screen.</li>
       </ul>
 
       <div class="about-footer">
-        <span>Build v<span data-app-version>1.1.0</span> (roomscribe-v5.1)</span>
+        <span>Build v<span data-app-version>1.2.0</span> (roomscribe-v5.2)</span>
         <a href="https://github.com/linxtel/transcribe" target="_blank" rel="noopener noreferrer">GitHub Repo</a>
       </div>
     </section>
@@ -758,14 +895,17 @@
       window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
     }
 
-    const APP_VERSION = '1.1.0';
+    const APP_VERSION = '1.2.0';
     const STORAGE_KEY = 'roomscribe_sessions_v4';
     const LANG_KEY = 'roomscribe_lang';
+    const WAKE_MODE_KEY = 'roomscribe_wake_mode';
+    const WAKE_WORD_KEY = 'roomscribe_wake_word';
 
     document.querySelectorAll('[data-app-version]').forEach(el => {
       el.textContent = APP_VERSION;
     });
 
+    const stage = document.querySelector('.stage');
     const micWrapper = document.getElementById('micWrapper');
     const micBtn = document.getElementById('micBtn');
     const statusText = document.getElementById('statusText');
@@ -781,6 +921,15 @@
     const meterFill = document.getElementById('meterFill');
     const permBadge = document.getElementById('permBadge');
     const engineBadge = document.getElementById('engineBadge');
+    const wakeLockBadge = document.getElementById('wakeLockBadge');
+    const wakeLockSelect = document.getElementById('wakeLockSelect');
+    const wakeWordInput = document.getElementById('wakeWordInput');
+    const awakeChipBtn = document.getElementById('awakeChipBtn');
+    const awakeChipLabel = document.getElementById('awakeChipLabel');
+    const standbyOverlay = document.getElementById('standbyOverlay');
+    const standbyTitle = document.getElementById('standbyTitle');
+    const standbyCount = document.getElementById('standbyCount');
+    const standbyHint = document.getElementById('standbyHint');
     const diagText = document.getElementById('diagText');
     const toast = document.getElementById('toast');
     const sortSelect = document.getElementById('sortSelect');
@@ -809,13 +958,199 @@
     let toastTimer = null;
     let shouldSaveOnEnd = false;
 
-    const DEFAULT_HINT = 'Say pause, resume / start, stop, or restart hands-free.';
+    // Wake Lock & Standby state
+    let wakeLockSentinel = null;
+    let wakeLockMode = localStorage.getItem(WAKE_MODE_KEY) || 'recording';
+    let wakeWord = (localStorage.getItem(WAKE_WORD_KEY) || 'roomscribe').trim().toLowerCase();
+    let standbyActive = false;
+    let lastWakeTriggerTime = 0;
+
+    const DEFAULT_HINT = 'Say pause, resume / start, stop, restart, dim / standby, or wake up / front hands-free.';
 
     function setEngineBadge(text, variant = '') {
       engineBadge.textContent = `Speech Engine: ${text}`;
       engineBadge.classList.remove('ok', 'warn');
       if (variant) engineBadge.classList.add(variant);
     }
+
+    function setWakeLockBadge(text, variant = '') {
+      wakeLockBadge.textContent = `Wake Lock: ${text}`;
+      wakeLockBadge.classList.remove('ok', 'warn');
+      if (variant) wakeLockBadge.classList.add(variant);
+    }
+
+    function updateStandbyDisplay() {
+      const spoken = currentNotes.filter(n => n.speaker !== 'System').length;
+      standbyOverlay.classList.toggle('paused', state === 'paused');
+      standbyTitle.textContent = state === 'paused' ? 'Standby · Paused' : (state === 'recording' ? 'Standby · Listening' : 'Standby');
+      standbyCount.textContent = spoken ? `${spoken} line${spoken === 1 ? '' : 's'} captured` : 'Listening for speech…';
+      const kw = wakeWord || 'roomscribe';
+      standbyHint.textContent = `Say "${kw}" or "wake up" to bring back to front, or tap anywhere.`;
+    }
+
+    function updateAwakeChip() {
+      const isHolding = Boolean(wakeLockSentinel) || (window.RoomScribeNative && shouldHoldWakeLock());
+      awakeChipBtn.classList.toggle('active', isHolding);
+      if (wakeLockMode === 'off') {
+        awakeChipLabel.textContent = 'Sleep Allowed';
+      } else if (isHolding) {
+        awakeChipLabel.textContent = (state === 'recording' || state === 'paused') ? 'Screen Awake · Dim' : 'Screen Awake';
+      } else {
+        awakeChipLabel.textContent = 'Awake: On Record';
+      }
+    }
+
+    function shouldHoldWakeLock() {
+      if (wakeLockMode === 'off') return false;
+      if (wakeLockMode === 'always') return true;
+      return state === 'recording' || state === 'paused' || standbyActive;
+    }
+
+    async function acquireWakeLock() {
+      if (window.RoomScribeNative && typeof window.RoomScribeNative.setKeepScreenOn === 'function') {
+        try { window.RoomScribeNative.setKeepScreenOn(true); } catch (_) {}
+      }
+
+      if (!('wakeLock' in navigator) || !navigator.wakeLock || !navigator.wakeLock.request) {
+        if (window.RoomScribeNative) {
+          setWakeLockBadge('Native Active', 'ok');
+        } else {
+          setWakeLockBadge('Unsupported', 'warn');
+        }
+        updateAwakeChip();
+        return;
+      }
+
+      if (wakeLockSentinel) {
+        setWakeLockBadge('Active', 'ok');
+        updateAwakeChip();
+        return;
+      }
+
+      try {
+        const sentinel = await navigator.wakeLock.request('screen');
+        wakeLockSentinel = sentinel;
+        sentinel.addEventListener('release', () => {
+          if (wakeLockSentinel === sentinel) {
+            wakeLockSentinel = null;
+          }
+          if (shouldHoldWakeLock() && document.visibilityState === 'visible') {
+            acquireWakeLock();
+          } else {
+            setWakeLockBadge(wakeLockMode === 'off' ? 'Off' : 'Idle');
+            updateAwakeChip();
+          }
+        });
+        setWakeLockBadge('Active', 'ok');
+      } catch (_) {
+        setWakeLockBadge('Pending tap', 'warn');
+      }
+      updateAwakeChip();
+    }
+
+    async function releaseWakeLock() {
+      if (window.RoomScribeNative && typeof window.RoomScribeNative.setKeepScreenOn === 'function') {
+        try { window.RoomScribeNative.setKeepScreenOn(false); } catch (_) {}
+      }
+      if (wakeLockSentinel) {
+        const s = wakeLockSentinel;
+        wakeLockSentinel = null;
+        try { await s.release(); } catch (_) {}
+      }
+      setWakeLockBadge(wakeLockMode === 'off' ? 'Off' : 'Idle');
+      updateAwakeChip();
+    }
+
+    function syncWakeLock() {
+      if (shouldHoldWakeLock()) {
+        acquireWakeLock();
+      } else {
+        releaseWakeLock();
+      }
+    }
+
+    function playWakeChime() {
+      try {
+        const AudioCtor = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtor) return;
+        const ctx = new AudioCtor();
+        const now = ctx.currentTime;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.exponentialRampToValueAtTime(0.14, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+        gain.connect(ctx.destination);
+
+        const osc1 = ctx.createOscillator();
+        osc1.type = 'sine';
+        osc1.frequency.setValueAtTime(660, now);
+        osc1.frequency.setValueAtTime(880, now + 0.11);
+        osc1.connect(gain);
+        osc1.start(now);
+        osc1.stop(now + 0.29);
+        setTimeout(() => ctx.close().catch(() => {}), 380);
+      } catch (_) {}
+    }
+
+    function enterStandbyMode(viaHotWord = false) {
+      if (state !== 'recording' && state !== 'paused') {
+        showToast('Start recording first to use Dim / Standby mode');
+        return;
+      }
+      closeDrawer();
+      closeAbout();
+      standbyActive = true;
+      updateStandbyDisplay();
+      standbyOverlay.classList.add('open');
+      syncWakeLock();
+      if (viaHotWord) {
+        showToast(`Standby active — say "${wakeWord || 'roomscribe'}" or "wake up" to return`);
+      }
+    }
+
+    function exitStandbyMode() {
+      standbyActive = false;
+      standbyOverlay.classList.remove('open');
+      syncWakeLock();
+    }
+
+    function bringToFront(triggerLabel = '') {
+      const now = Date.now();
+      if (now - lastWakeTriggerTime < 1500) return;
+      lastWakeTriggerTime = now;
+
+      if (standbyActive) exitStandbyMode();
+      closeDrawer();
+      closeAbout();
+      syncWakeLock();
+
+      try { window.focus(); } catch (_) {}
+      if (window.RoomScribeNative && typeof window.RoomScribeNative.bringToFront === 'function') {
+        try { window.RoomScribeNative.bringToFront(); } catch (_) {}
+      }
+
+      playWakeChime();
+      if (navigator.vibrate) {
+        try { navigator.vibrate([40, 40, 60]); } catch (_) {}
+      }
+
+      if (stage) {
+        stage.classList.add('flash-front');
+        setTimeout(() => stage.classList.remove('flash-front'), 900);
+      }
+
+      showToast(triggerLabel ? `Brought to front ("${triggerLabel}")` : 'RoomScribe is in front');
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        syncWakeLock();
+        // If mobile browser paused recognition while backgrounded, resume listening cleanly
+        if ((state === 'recording' || state === 'paused') && !recognition) {
+          try { createAndStartRecognition(); } catch (_) {}
+        }
+      }
+    });
 
     function showError(msg) {
       errorBox.textContent = msg;
@@ -846,6 +1181,47 @@
       localStorage.setItem(LANG_KEY, langSelect.value);
       showToast(`Language set to ${langSelect.value}`);
     };
+
+    wakeLockSelect.value = wakeLockMode;
+    wakeLockSelect.onchange = () => {
+      wakeLockMode = wakeLockSelect.value;
+      localStorage.setItem(WAKE_MODE_KEY, wakeLockMode);
+      syncWakeLock();
+      showToast(
+        wakeLockMode === 'off'
+          ? 'Keep Screen Awake turned off'
+          : (wakeLockMode === 'always' ? 'Screen will stay awake while open' : 'Screen will stay awake while recording')
+      );
+    };
+
+    wakeWordInput.value = wakeWord;
+    document.getElementById('saveWakeWordBtn').onclick = () => {
+      const next = wakeWordInput.value.trim().toLowerCase() || 'roomscribe';
+      wakeWord = next;
+      wakeWordInput.value = next;
+      localStorage.setItem(WAKE_WORD_KEY, next);
+      updateStandbyDisplay();
+      showToast(`Wake word set to "${next}"`);
+    };
+
+    document.getElementById('enterStandbyBtn').onclick = () => enterStandbyMode(false);
+
+    awakeChipBtn.onclick = () => {
+      if (state === 'recording' || state === 'paused') {
+        enterStandbyMode(false);
+      } else {
+        openDrawer();
+      }
+    };
+
+    standbyOverlay.onclick = () => exitStandbyMode();
+    standbyOverlay.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') exitStandbyMode();
+    };
+
+    // Initialize Wake Lock state & chip on startup
+    updateStandbyDisplay();
+    syncWakeLock();
 
     function loadSessions() {
       try {
@@ -906,7 +1282,8 @@
 
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        if (aboutBackdrop.classList.contains('open')) closeAbout();
+        if (standbyActive) exitStandbyMode();
+        else if (aboutBackdrop.classList.contains('open')) closeAbout();
         else if (drawer.classList.contains('open')) closeDrawer();
       }
     });
@@ -942,10 +1319,13 @@
       } else {
         statusText.textContent = customStatus || 'Stopped — Tap to record';
       }
+      updateStandbyDisplay();
+      updateAwakeChip();
     }
 
     function updateLastCapturedSummary() {
       const spoken = currentNotes.filter(n => n.speaker !== 'System');
+      updateStandbyDisplay();
       if (!spoken.length) {
         lastCaptured.textContent = '';
         return;
@@ -1228,10 +1608,38 @@
 
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
+    function escapeRegExp(str) {
+      return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+
     function detectHotWord(text) {
       const cleaned = text.trim().toLowerCase().replace(/[.!?,]+$/g, '');
+      const kw = (wakeWord || 'roomscribe').trim().toLowerCase();
+
+      // Wake / bring-to-front commands (custom wake word + built-in phrases)
+      if (kw) {
+        const kwRe = new RegExp(`^(?:hey\\s+|ok\\s+|okay\\s+)?${escapeRegExp(kw)}(?:\\s+(?:wake\\s+up|front|come\\s+back|show\\s+screen))?$`);
+        if (kwRe.test(cleaned)) return 'wake';
+      }
+      if (/^(?:please\s+)?(?:wake\s+up|bring\s+to\s+front|front|front\s+mode|show\s+screen|come\s+back)$/.test(cleaned)) {
+        return 'wake';
+      }
+
+      // Dim / standby commands
+      if (/^(?:please\s+)?(?:dim|dim\s+screen|standby|standby\s+mode|sleep\s+mode|background|background\s+mode|hide\s+screen)$/.test(cleaned)) {
+        return 'dim';
+      }
+
+      // Transport hot words
       const match = cleaned.match(/^(?:please\s+)?(stop|pause|resume|start|restart)(?:\s+(?:recording|transcribing|now))?$/);
       return match ? match[1] : null;
+    }
+
+    function matchesWakeInStandby(text) {
+      const cleaned = text.trim().toLowerCase();
+      const kw = (wakeWord || 'roomscribe').trim().toLowerCase();
+      if (kw && new RegExp(`\\b${escapeRegExp(kw)}\\b`).test(cleaned)) return true;
+      return /\b(wake up|bring to front|front mode|show screen|come back)\b/.test(cleaned);
     }
 
     function createAndStartRecognition() {
@@ -1332,7 +1740,15 @@
 
           if (result.isFinal) {
             const hotWord = detectHotWord(transcript);
-            if (hotWord === 'stop') {
+            if (hotWord === 'wake' || ((standbyActive || document.hidden) && matchesWakeInStandby(transcript))) {
+              bringToFront(transcript);
+              addNoteToCurrent('System', `Brought to front via hot word: "${transcript}"`);
+              continue;
+            } else if (hotWord === 'dim') {
+              addNoteToCurrent('System', 'Entered dim standby via hot word');
+              enterStandbyMode(true);
+              continue;
+            } else if (hotWord === 'stop') {
               addNoteToCurrent('System', 'Hot word detected: "stop"');
               stopListening(true);
               return;
@@ -1368,6 +1784,10 @@
               addNoteToCurrent(`Speaker ${speakerIndex}`, transcript);
             }
           } else {
+            // Fast wake directly from interim speech when screen is dimmed or tab is backgrounded
+            if ((standbyActive || document.hidden) && matchesWakeInStandby(transcript)) {
+              bringToFront(transcript);
+            }
             interim += transcript + ' ';
           }
         }
@@ -1432,6 +1852,7 @@
 
       setUIState('recording', 'Starting speech recognition…');
       setEngineBadge('Starting…', 'warn');
+      syncWakeLock();
 
       // Start SpeechRecognition synchronously inside the tap gesture with NO competing getUserMedia stream
       try {
@@ -1454,8 +1875,10 @@
         try { old.abort(); } catch (_) {}
       }
 
+      if (standbyActive) exitStandbyMode();
       setUIState('stopped');
       setEngineBadge('Idle');
+      syncWakeLock();
       meterFill.style.width = '0%';
       interimText.textContent = '';
       livePreview.textContent = '';
