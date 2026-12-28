@@ -775,7 +775,8 @@
       </div>
       <div class="notes-list" id="notesList"></div>
       <div class="row">
-        <button class="btn btn-primary" id="exportBtn">Export .txt</button>
+        <button class="btn btn-primary" id="exportBtn">Export .md</button>
+        <button class="btn" id="copyMdBtn">Copy .md</button>
         <button class="btn btn-danger" id="clearCurrentBtn">Clear Current</button>
       </div>
     </div>
@@ -847,10 +848,10 @@
     <div class="card">
       <div class="card-head">
         <h3>About</h3>
-        <span class="badge">v<span data-app-version>1.2.0</span></span>
+        <span class="badge">v<span data-app-version>1.3.0</span></span>
       </div>
       <div class="hint">
-        RoomScribe is a minimalist, hands-free English room transcriber with keep-awake screen lock, dim standby mode, voice hot words, local session saving, and plain-text export.
+        RoomScribe is a minimalist, hands-free English room transcriber with keep-awake screen lock, dim standby mode, voice hot words, local session saving, and rich Markdown (<code>.md</code>) export.
       </div>
       <div class="row">
         <button class="btn" id="openAboutBtn">Open About Page</button>
@@ -866,7 +867,7 @@
           <img class="about-icon" src="icon.svg" alt="RoomScribe icon" />
           <div>
             <h2 id="aboutTitle">RoomScribe</h2>
-            <div class="about-sub">Version <span data-app-version>1.2.0</span> · Minimalist Room Transcriber</div>
+            <div class="about-sub">Version <span data-app-version>1.3.0</span> · Minimalist Room Transcriber</div>
           </div>
         </div>
         <button class="close-btn" id="closeAboutBtn" aria-label="Close about page">&times;</button>
@@ -880,11 +881,11 @@
         <li><strong>Hands-free voice controls:</strong> Say <code>pause</code>, <code>resume</code> / <code>start</code>, <code>stop</code>, or <code>restart</code> while recording.</li>
         <li><strong>Screen Awake &amp; OLED Standby:</strong> Prevents phone sleep during conversations; say <code>dim</code> / <code>standby</code> to black out the screen and say your wake keyword (e.g. <code>roomscribe</code> or <code>wake up</code>) to bring the app back to the front.</li>
         <li><strong>Automatic local saving:</strong> Transcripts save automatically in your browser with timestamped session titles—your notes stay private on your device.</li>
-        <li><strong>Quick editing &amp; export:</strong> Rename sessions or speakers, edit lines inline, sort by time or speaker, and export clean <code>.txt</code> files.</li>
+        <li><strong>Rich Markdown export:</strong> Rename sessions or speakers, edit lines inline, and export or copy structured <code>.md</code> files with YAML frontmatter, speaker stats, action-item checklists, key questions, and grouped dialogue.</li>
       </ul>
 
       <div class="about-footer">
-        <span>Build v<span data-app-version>1.2.0</span> (roomscribe-v5.2)</span>
+        <span>Build v<span data-app-version>1.3.0</span> (roomscribe-v5.3)</span>
         <a href="https://github.com/linxtel/transcribe" target="_blank" rel="noopener noreferrer">GitHub Repo</a>
       </div>
     </section>
@@ -895,7 +896,7 @@
       window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
     }
 
-    const APP_VERSION = '1.2.0';
+    const APP_VERSION = '1.3.0';
     const STORAGE_KEY = 'roomscribe_sessions_v4';
     const LANG_KEY = 'roomscribe_lang';
     const WAKE_MODE_KEY = 'roomscribe_wake_mode';
@@ -957,6 +958,7 @@
     let micTestTimeout = null;
     let toastTimer = null;
     let shouldSaveOnEnd = false;
+    let sessionStartedAt = null;
 
     // Wake Lock & Standby state
     let wakeLockSentinel = null;
@@ -1360,12 +1362,19 @@
         return;
       }
 
+      const endedAt = Date.now();
+      const startedAt = sessionStartedAt || endedAt;
       const newSession = {
-        id: 'sess_' + Date.now(),
+        id: 'sess_' + endedAt,
         name: makeTempName(),
-        createdAt: new Date().toLocaleString(),
+        createdAt: new Date(startedAt).toLocaleString(),
+        createdAtIso: new Date(startedAt).toISOString(),
+        startedAt,
+        endedAt,
+        lang: langSelect.value || 'en-US',
         notes: [...currentNotes]
       };
+      sessionStartedAt = null;
 
       sessions.unshift(newSession);
       saveSessions();
@@ -1843,7 +1852,8 @@
       currentNotes = [];
       currentInterim = '';
       lastFinalText = '';
-      lastFinalTime = Date.now();
+      sessionStartedAt = Date.now();
+      lastFinalTime = sessionStartedAt;
       speakerIndex = 1;
       livePreview.textContent = '';
       interimText.textContent = '';
@@ -1914,6 +1924,188 @@
       else if (state === 'recording' || state === 'paused') stopListening(true);
     };
 
+    function yamlQuote(val) {
+      return `"${String(val ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, ' ')}"`;
+    }
+
+    function mdCell(val) {
+      return String(val ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
+    }
+
+    function sanitizeFileName(name) {
+      const cleaned = String(name || makeTempName())
+        .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+        .replace(/\s+/g, '_')
+        .replace(/_+/g, '_')
+        .replace(/^_+|_+$/g, '');
+      return cleaned || makeTempName();
+    }
+
+    function formatDuration(ms) {
+      if (!Number.isFinite(ms) || ms < 0) return '';
+      const totalSec = Math.max(1, Math.round(ms / 1000));
+      const h = Math.floor(totalSec / 3600);
+      const m = Math.floor((totalSec % 3600) / 60);
+      const s = totalSec % 60;
+      if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
+      if (m > 0) return `${m}m ${String(s).padStart(2, '0')}s`;
+      return `${s}s`;
+    }
+
+    function countWords(text) {
+      const trimmed = String(text || '').trim();
+      return trimmed ? trimmed.split(/\s+/).length : 0;
+    }
+
+    function buildMarkdownExport(targetSess, rawNotes) {
+      const title = targetSess ? targetSess.name : makeTempName();
+      const recordedDisplay = targetSess ? targetSess.createdAt : new Date(sessionStartedAt || Date.now()).toLocaleString();
+      const recordedIso = (targetSess && targetSess.createdAtIso)
+        ? targetSess.createdAtIso
+        : new Date(sessionStartedAt || Date.now()).toISOString();
+      const lang = (targetSess && targetSess.lang) ? targetSess.lang : (langSelect.value || 'en-US');
+
+      const items = [...rawNotes];
+      if (sortSelect.value === 'newest') items.reverse();
+      if (sortSelect.value === 'speaker') items.sort((a, b) => a.speaker.localeCompare(b.speaker));
+
+      const spokenNotes = rawNotes.filter(n => n.speaker !== 'System');
+      const totalWords = spokenNotes.reduce((sum, n) => sum + countWords(n.text), 0);
+
+      // Speaker stats (preserving first-seen order)
+      const speakerStats = new Map();
+      for (const n of spokenNotes) {
+        const entry = speakerStats.get(n.speaker) || { lines: 0, words: 0 };
+        entry.lines += 1;
+        entry.words += countWords(n.text);
+        speakerStats.set(n.speaker, entry);
+      }
+      const speakerList = Array.from(speakerStats.keys());
+
+      // Duration string
+      let durationLabel = '';
+      if (targetSess && targetSess.startedAt && targetSess.endedAt && targetSess.endedAt >= targetSess.startedAt) {
+        durationLabel = formatDuration(targetSess.endedAt - targetSess.startedAt);
+      } else if (!targetSess && sessionStartedAt) {
+        durationLabel = formatDuration(Date.now() - sessionStartedAt);
+      }
+      const firstTs = rawNotes[0]?.ts || '';
+      const lastTs = rawNotes[rawNotes.length - 1]?.ts || '';
+      const timeRange = (firstTs && lastTs && firstTs !== lastTs) ? `${firstTs} – ${lastTs}` : firstTs;
+      const durationWithRange = durationLabel
+        ? (timeRange ? `${durationLabel} (${timeRange})` : durationLabel)
+        : (timeRange || '—');
+
+      // Extract potential action items & key questions
+      const actionPattern = /\b(need to|we should|i should|i'll|i will|we'll|we will|let's|todo|to-do|to do|action item|follow up|follow-up|make sure|remember to|don't forget|schedule|send out|deadline|by tomorrow|next week|assign)\b/i;
+      const questionPattern = /(\?\s*$|^(who|what|where|when|why|how|can we|could we|should we|do we|did we|is there|are we|will we|would you)\b)/i;
+
+      const actionItems = spokenNotes.filter(n => actionPattern.test(n.text));
+      const questions = spokenNotes.filter(n => questionPattern.test(n.text));
+
+      const out = [];
+
+      // 1. YAML Frontmatter
+      out.push('---');
+      out.push(`title: ${yamlQuote(title)}`);
+      out.push(`date: ${yamlQuote(recordedIso)}`);
+      out.push(`language: ${yamlQuote(lang)}`);
+      if (durationLabel) out.push(`duration: ${yamlQuote(durationLabel)}`);
+      out.push(`utterances: ${spokenNotes.length}`);
+      out.push(`words: ${totalWords}`);
+      if (speakerList.length) {
+        out.push('speakers:');
+        speakerList.forEach(sp => out.push(`  - ${yamlQuote(sp)}`));
+      }
+      out.push(`generator: ${yamlQuote('RoomScribe v' + APP_VERSION)}`);
+      out.push('---');
+      out.push('');
+
+      // 2. Title & Metadata Table
+      out.push(`# ${title}`);
+      out.push('');
+      out.push(`> Captured with **RoomScribe v${APP_VERSION}** · ${recordedDisplay}`);
+      out.push('');
+      out.push('| Field | Details |');
+      out.push('| :--- | :--- |');
+      out.push(`| **Recorded** | ${mdCell(recordedDisplay)} |`);
+      out.push(`| **Duration** | ${mdCell(durationWithRange)} |`);
+      out.push(`| **Language** | \`${mdCell(lang)}\` |`);
+      out.push(`| **Speakers** | ${speakerList.length ? speakerList.map(mdCell).join(', ') : '—'} |`);
+      out.push(`| **Stats** | ${spokenNotes.length} spoken line${spokenNotes.length === 1 ? '' : 's'} · ${totalWords} word${totalWords === 1 ? '' : 's'} |`);
+      out.push('');
+
+      // 3. Speaker Breakdown Table
+      if (speakerList.length > 0) {
+        out.push('## Speaker Breakdown');
+        out.push('');
+        out.push('| Speaker | Lines | Words | Share |');
+        out.push('| :--- | :---: | :---: | :---: |');
+        speakerList.forEach(sp => {
+          const st = speakerStats.get(sp);
+          const pct = totalWords > 0 ? Math.round((st.words / totalWords) * 100) : 0;
+          out.push(`| **${mdCell(sp)}** | ${st.lines} | ${st.words} | ${pct}% |`);
+        });
+        out.push('');
+      }
+
+      // 4. Potential Action Items (Checkboxes)
+      if (actionItems.length > 0) {
+        out.push('## Potential Action Items');
+        out.push('');
+        actionItems.forEach(item => {
+          out.push(`- [ ] **${item.speaker}** *(\`${item.ts}\`)*: ${item.text}`);
+        });
+        out.push('');
+      }
+
+      // 5. Key Questions
+      if (questions.length > 0) {
+        out.push('## Key Questions');
+        out.push('');
+        questions.forEach(item => {
+          out.push(`- **${item.speaker}** *(\`${item.ts}\`)*: ${item.text}`);
+        });
+        out.push('');
+      }
+
+      // 6. Rich Grouped Transcript
+      out.push('## Transcript');
+      out.push('');
+
+      let activeSpeaker = null;
+      items.forEach((n, idx) => {
+        if (n.speaker === 'System') {
+          if (activeSpeaker !== null) {
+            out.push('');
+            activeSpeaker = null;
+          }
+          out.push(`*\`${n.ts}\` — **System:** ${n.text}*`);
+          out.push('');
+          return;
+        }
+
+        if (n.speaker !== activeSpeaker) {
+          if (activeSpeaker !== null) out.push('');
+          out.push(`### ${n.speaker} · \`${n.ts}\``);
+          out.push('');
+          activeSpeaker = n.speaker;
+        } else if (idx > 0) {
+          out.push('>');
+        }
+
+        const safeLines = String(n.text || '').split(/\r?\n/);
+        safeLines.forEach(line => out.push(`> ${line}`));
+      });
+
+      out.push('');
+      out.push('---');
+      out.push(`*Exported from [RoomScribe](https://transcribe.linxtel.com) v${APP_VERSION}*`);
+      out.push('');
+
+      return out.join('\n');
+    }
+
     document.getElementById('exportBtn').onclick = () => {
       const targetSess = viewedSessionId ? sessions.find(s => s.id === viewedSessionId) : null;
       const notes = getActiveNotes();
@@ -1921,15 +2113,44 @@
         showToast('Nothing to export');
         return;
       }
-      const fileName = (targetSess ? targetSess.name : makeTempName()) + '.txt';
-      const content = notes.map(n => `[${n.ts}] ${n.speaker}: ${n.text}`).join('\n');
-      const blob = new Blob([content], { type: 'text/plain' });
+      const baseName = sanitizeFileName(targetSess ? targetSess.name : makeTempName());
+      const fileName = baseName.toLowerCase().endsWith('.md') ? baseName : `${baseName}.md`;
+      const content = buildMarkdownExport(targetSess, notes);
+      const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = fileName;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast(`Exported ${fileName}`);
+    };
+
+    document.getElementById('copyMdBtn').onclick = async () => {
+      const targetSess = viewedSessionId ? sessions.find(s => s.id === viewedSessionId) : null;
+      const notes = getActiveNotes();
+      if (!notes.length) {
+        showToast('Nothing to copy');
+        return;
+      }
+      const content = buildMarkdownExport(targetSess, notes);
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(content);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = content;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+        showToast('Markdown copied to clipboard');
+      } catch (_) {
+        showToast('Could not copy to clipboard');
+      }
     };
 
     document.getElementById('clearCurrentBtn').onclick = () => {
